@@ -34,6 +34,7 @@ async function main(): Promise<void> {
   const app = buildServer({
     storage,
     apiKey: config.apiKey,
+    access: config.access,
     signingSecret: config.signingSecret,
     publicUrl: config.publicUrl,
     logger: true

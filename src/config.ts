@@ -1,3 +1,4 @@
+import { readAccessConfig, type AccessConfig } from "./access.js";
 import { assertTimezone, DEFAULT_TIMEZONE } from "./use-at.js";
 import { join } from "node:path";
 import { normalizeKeyPrefix } from "./backends/prefixed.js";
@@ -20,6 +21,8 @@ export interface PiStorageConfig {
   port: number;
   host: string;
   apiKey?: string | undefined;
+  /** Access levels (piecosystem docs/access-levels.md). Default: enforce off. */
+  access: AccessConfig;
   maxUploadBytes: number;
   backend: BackendSettings;
   /** Prefix put on every key in the backend (default "pi/"); "" = none. */
@@ -82,8 +85,9 @@ function optional(env: NodeJS.ProcessEnv, name: string): string | undefined {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd()): PiStorageConfig {
   const host = optional(env, "PISTORAGE_HOST") ?? "127.0.0.1";
   const apiKey = optional(env, "PISTORAGE_API_KEY");
-  if (!apiKey && !["127.0.0.1", "localhost", "::1"].includes(host)) {
-    throw new Error("PISTORAGE_API_KEY is required when PISTORAGE_HOST is not a loopback address");
+  const access = readAccessConfig(env, "PISTORAGE");
+  if (!apiKey && access.keys.length === 0 && !["127.0.0.1", "localhost", "::1"].includes(host)) {
+    throw new Error("PISTORAGE_API_KEY or a PISTORAGE_KEY_<LEVEL> is required when PISTORAGE_HOST is not a loopback address");
   }
 
   const endpoint = optional(env, "PISTORAGE_S3_ENDPOINT");
@@ -118,6 +122,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd: string = p
     port: intSetting(env, "PISTORAGE_PORT", 3700, 1, 65535),
     host,
     apiKey,
+    access,
     maxUploadBytes: intSetting(env, "PISTORAGE_MAX_BYTES", 500 * MB, 1, 64 * GB),
     backend,
     keyPrefix: normalizeKeyPrefix(optional(env, "PISTORAGE_KEY_PREFIX") ?? "pi/"),

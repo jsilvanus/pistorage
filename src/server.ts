@@ -11,6 +11,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import type { ObjectInfo } from "./backend.js";
 import { RangeNotSatisfiableError, StorageError } from "./errors.js";
 import { assertKey, prefixProblem } from "./keys.js";
+import { decide, PUBLIC_ROUTES, type AccessConfig } from "./access.js";
 import { contentRange, type ByteRange } from "./range.js";
 import type { OpenedObject, PiStorage } from "./storage.js";
 import { formatUseAt, parseUseAt, UseAtError } from "./use-at.js";
@@ -19,6 +20,8 @@ import { checkSignature, MAX_SIGNED_SECONDS, signPath, type SignedMethod } from 
 export interface ServerOptions {
   storage: PiStorage;
   apiKey?: string | undefined;
+  /** Access levels (piecosystem docs/access-levels.md). Default: enforce off. */
+  access?: AccessConfig | undefined;
   /** Secret for signed URLs. Undefined = signed URLs are off. */
   signingSecret?: string | undefined;
   /** Public base URL, so that signed URLs can be returned in full. */
@@ -125,8 +128,23 @@ export function buildServer(options: ServerOptions): FastifyInstance {
     exposeHeadRoutes: false
   });
 
+  const access = options.access ?? { mode: "off" as const, keys: [] };
   app.addHook("onRequest", async (request, reply) => {
     const path = request.url.split("?")[0] ?? "";
+    if (access.mode !== "off") {
+      // Access levels: /api/v1 only. Signed links and /health are outside this check.
+      if (!path.startsWith("/api/v1/")) return;
+      const pattern = request.routeOptions?.url ?? path;
+      if (PUBLIC_ROUTES.has(`${request.method} ${pattern}`)) return;
+      const decision = decide(request.method, pattern, request.headers.authorization, access.keys);
+      if (decision.allowed) return;
+      if (access.mode === "log") {
+        request.log.warn({ event: "access_would_refuse", route: `${request.method} ${pattern}`, required: decision.required, presented: decision.presented ?? null });
+        return;
+      }
+      if (decision.status === 403) return reply.code(403).send({ error: { code: "FORBIDDEN", message: "Access level too low" } });
+      return reply.code(401).send({ error: { code: "UNAUTHORIZED", message: "Missing or unknown access key" } });
+    }
     if (!apiKey || !path.startsWith("/api/v1/")) return;
     if (keyMatches(apiKey, presentedKey(request))) return;
     return reply.code(401).send({ error: { code: "UNAUTHORIZED", message: "Valid API key required" } });
